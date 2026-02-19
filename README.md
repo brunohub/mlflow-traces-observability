@@ -22,7 +22,7 @@ This repository contains a pre-built Databricks SQL Dashboard designed to provid
 1. Log in to your Databricks Workspace.
 2. Navigate to **Dashboards** in the left sidebar.
 3. Click the **Import** button in the top right corner.
-4. Upload the provided `.lvdash.json` file.
+4. Upload the provided [`Mlflow Traces Dashboard - template.lvdash.json`](./Mlflow%20Traces%20Dashboard%20-%20template.lvdash.json) file.
 
 ### Step 2: Configure the Default Source Table (Action Required)
 By default, the dashboard's SQL queries are configured to look for a trace table located at `main.default.mlflow_experiment_trace_otel_spans`. **You must update this default value to match your actual catalog and schema path before the charts will render.**
