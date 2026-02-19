@@ -1,0 +1,2736 @@
+{
+  "datasets": [
+    {
+      "name": "fd5aeaab",
+      "displayName": "overall_trace_metrics",
+      "queryLines": [
+        "WITH trace_level_data AS (\n",
+        "  SELECT \n",
+        "    trace_id,\n",
+        "    -- Calculate trace duration from the root span\n",
+        "    (end_time_unix_nano - start_time_unix_nano) / 1000000.0 as execution_duration_ms,\n",
+        "    \n",
+        "    -- Convert nanoseconds to timestamp (Standardized to match your other queries)\n",
+        "    to_timestamp(start_time_unix_nano / 1000000000) as request_time,\n",
+        "    \n",
+        "    -- Determine error status from the root span's status code\n",
+        "    CASE WHEN status.code != 'STATUS_CODE_OK' THEN 1 ELSE 0 END as is_error\n",
+        "    FROM IDENTIFIER(:source_table)\n",
+        "  WHERE \n",
+        "    -- Filter for Root Spans only (this effectively gives us one row per trace)\n",
+        "    parent_span_id IS NULL\n",
+        "    \n",
+        "    -- NEW: Filter using the Global Date Range Parameter\n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) >= :global_date_range.min\n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) <= :global_date_range.max\n",
+        ")\n",
+        "\n",
+        "SELECT \n",
+        "  COUNT(DISTINCT trace_id) as total_traces,\n",
+        "  SUM(is_error) as error_traces,\n",
+        "  ROUND(SUM(is_error) * 100.0 / COUNT(DISTINCT trace_id), 2) as error_rate_pct,\n",
+        "  \n",
+        "  -- Latency metrics\n",
+        "  ROUND(AVG(execution_duration_ms), 2) as avg_latency_ms,\n",
+        "  ROUND(PERCENTILE(execution_duration_ms, 0.5), 2) as median_latency_ms,\n",
+        "  ROUND(PERCENTILE(execution_duration_ms, 0.95), 2) as p95_latency_ms,\n",
+        "  ROUND(PERCENTILE(execution_duration_ms, 0.99), 2) as p99_latency_ms,\n",
+        "  ROUND(MIN(execution_duration_ms), 2) as min_latency_ms,\n",
+        "  ROUND(MAX(execution_duration_ms), 2) as max_latency_ms,\n",
+        "  \n",
+        "  -- Time range\n",
+        "  MIN(request_time) as earliest_trace,\n",
+        "  MAX(request_time) as latest_trace\n",
+        "  \n",
+        "FROM trace_level_data;"
+      ],
+      "parameters": [
+        {
+          "displayName": "global_date_range",
+          "keyword": "global_date_range",
+          "dataType": "DATETIME",
+          "complexType": "RANGE",
+          "defaultSelection": {
+            "range": {
+              "dataType": "DATETIME",
+              "min": {
+                "value": "now-14d/d"
+              },
+              "max": {
+                "value": "now/d"
+              }
+            }
+          }
+        },
+        {
+          "displayName": "source_table",
+          "keyword": "source_table",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "main.default.mlflow_experiment_trace_otel_spans"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "463734c0",
+      "displayName": "tool_perf_metrics",
+      "queryLines": [
+        "WITH span_data AS (\n",
+        "  SELECT \n",
+        "    name as tool_name,\n",
+        "    trace_id,\n",
+        "    (end_time_unix_nano - start_time_unix_nano) / 1000000.0 as span_duration_ms,\n",
+        "    CASE WHEN status.code != 'STATUS_CODE_OK' THEN 1 ELSE 0 END as is_error\n",
+        "    FROM IDENTIFIER(:source_table)\n",
+        "  WHERE \n",
+        "    -- FIX: Only select spans that are actually TOOLS\n",
+        "    attributes['mlflow.spanType'] = 'TOOL'\n",
+        "    \n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) >= :global_date_range.min\n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) <= :global_date_range.max\n",
+        ")\n",
+        "\n",
+        "SELECT\n",
+        "  tool_name,\n",
+        "  COUNT(*) as run_count,\n",
+        "  COUNT(DISTINCT trace_id) as trace_count,\n",
+        "  ROUND(AVG(span_duration_ms), 2) as avg_latency_ms,\n",
+        "  ROUND(PERCENTILE(span_duration_ms, 0.5), 2) as median_latency_ms,\n",
+        "  ROUND(PERCENTILE(span_duration_ms, 0.95), 2) as p95_latency_ms,\n",
+        "  ROUND(PERCENTILE(span_duration_ms, 0.99), 2) as p99_latency_ms,\n",
+        "  SUM(is_error) as error_count,\n",
+        "  ROUND(SUM(is_error) * 100.0 / NULLIF(COUNT(*), 0), 2) as error_rate_pct\n",
+        "  \n",
+        "FROM span_data\n",
+        "GROUP BY tool_name\n",
+        "ORDER BY run_count DESC;"
+      ],
+      "parameters": [
+        {
+          "displayName": "global_date_range",
+          "keyword": "global_date_range",
+          "dataType": "DATETIME",
+          "complexType": "RANGE",
+          "defaultSelection": {
+            "range": {
+              "dataType": "DATETIME",
+              "min": {
+                "value": "now-7d/d"
+              },
+              "max": {
+                "value": "now/d"
+              }
+            }
+          }
+        },
+        {
+          "displayName": "source_table",
+          "keyword": "source_table",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "main.default.mlflow_experiment_trace_otel_spans"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "42e8ce04",
+      "displayName": "trace_metrics_by_hour",
+      "queryLines": [
+        "WITH trace_level_data AS (\n",
+        "  SELECT \n",
+        "    trace_id,\n",
+        "    (end_time_unix_nano - start_time_unix_nano) / 1000000.0 as execution_duration_ms,\n",
+        "    to_timestamp(start_time_unix_nano / 1000000000) as request_time,\n",
+        "    -- 1 = Error, 0 = Success\n",
+        "    CASE WHEN status.code != 'STATUS_CODE_OK' THEN 1 ELSE 0 END as is_error\n",
+        "    FROM IDENTIFIER(:source_table)\n",
+        "  WHERE \n",
+        "    parent_span_id IS NULL\n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) >= :global_date_range.min\n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) <= :global_date_range.max\n",
+        ")\n",
+        "\n",
+        "SELECT \n",
+        "  DATE_TRUNC('hour', request_time) as time_bucket,\n",
+        "  \n",
+        "  -- 1. Total Volume\n",
+        "  COUNT(DISTINCT trace_id) as total_traces,\n",
+        "  \n",
+        "  -- 2. Error Volume (Existing)\n",
+        "  SUM(is_error) as error_count,\n",
+        "  \n",
+        "  -- 3. Success Volume (NEW COLUMN)\n",
+        "  -- Total Traces minus Error Traces = Success Traces\n",
+        "  (COUNT(DISTINCT trace_id) - SUM(is_error)) as success_count,\n",
+        "\n",
+        "  -- Error Rate\n",
+        "  -- ROUND(SUM(is_error) * 100.0 / NULLIF(COUNT(DISTINCT trace_id), 0), 2) as error_rate_pct,\n",
+        "  SUM(is_error) / NULLIF(COUNT(DISTINCT trace_id), 0) as error_rate_pct,\n",
+        "  \n",
+        "  -- Divide by 1000 to convert MS to SECONDS\n",
+        "  ROUND(AVG(execution_duration_ms) / 1000.0, 2) as avg_latency_seconds,\n",
+        "  ROUND(PERCENTILE(execution_duration_ms, 0.95) / 1000.0, 2) as p95_latency_seconds,\n",
+        "  ROUND(PERCENTILE(execution_duration_ms, 0.99) / 1000.0, 2) as p99_latency_seconds\n",
+        "  \n",
+        "FROM trace_level_data\n",
+        "GROUP BY 1\n",
+        "ORDER BY 1 DESC"
+      ],
+      "parameters": [
+        {
+          "displayName": "global_date_range",
+          "keyword": "global_date_range",
+          "dataType": "DATETIME",
+          "complexType": "RANGE",
+          "defaultSelection": {
+            "range": {
+              "dataType": "DATETIME",
+              "min": {
+                "value": "now-7d/d"
+              },
+              "max": {
+                "value": "now/d"
+              }
+            }
+          }
+        },
+        {
+          "displayName": "source_table",
+          "keyword": "source_table",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "main.default.mlflow_experiment_trace_otel_spans"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "49d990d2",
+      "displayName": "tool_metrics_by_hour",
+      "queryLines": [
+        "WITH span_data AS (\n",
+        "  SELECT \n",
+        "    name as tool_name,\n",
+        "    trace_id,\n",
+        "    \n",
+        "    -- Convert nanoseconds to timestamp\n",
+        "    to_timestamp(start_time_unix_nano / 1000000000) as request_time,\n",
+        "    \n",
+        "    -- Calculate duration\n",
+        "    (end_time_unix_nano - start_time_unix_nano) / 1000000.0 as span_duration_ms,\n",
+        "    \n",
+        "    -- Check Error Status\n",
+        "    CASE WHEN status.code != 'STATUS_CODE_OK' THEN 1 ELSE 0 END as is_error\n",
+        "    FROM IDENTIFIER(:source_table)\n",
+        "  WHERE \n",
+        "    -- FIX: Only select spans that are actually TOOLS\n",
+        "    attributes['mlflow.spanType'] = 'TOOL'\n",
+        "\n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) >= :global_date_range.min\n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) <= :global_date_range.max\n",
+        ")\n",
+        "\n",
+        "SELECT\n",
+        "  DATE_TRUNC('hour', request_time) as time_bucket,\n",
+        "  tool_name,\n",
+        "  \n",
+        "  -- Volume\n",
+        "  COUNT(*) as run_count,\n",
+        "  COUNT(DISTINCT trace_id) as trace_count,\n",
+        "  \n",
+        "  -- Latency metrics\n",
+        "  ROUND(AVG(span_duration_ms), 2) as avg_latency_ms,\n",
+        "  ROUND(PERCENTILE(span_duration_ms, 0.5), 2) as median_latency_ms,\n",
+        "  ROUND(PERCENTILE(span_duration_ms, 0.95), 2) as p95_latency_ms,\n",
+        "  ROUND(PERCENTILE(span_duration_ms, 0.99), 2) as p99_latency_ms,\n",
+        "  \n",
+        "  -- Error metrics\n",
+        "  SUM(is_error) as error_count,\n",
+        "  ROUND(SUM(is_error) * 100.0 / NULLIF(COUNT(*), 0), 2) as error_rate_pct\n",
+        "  \n",
+        "FROM span_data\n",
+        "GROUP BY 1, 2\n",
+        "ORDER BY time_bucket DESC, tool_name ASC;"
+      ],
+      "parameters": [
+        {
+          "displayName": "global_date_range",
+          "keyword": "global_date_range",
+          "dataType": "DATETIME",
+          "complexType": "RANGE",
+          "defaultSelection": {
+            "range": {
+              "dataType": "DATETIME",
+              "min": {
+                "value": "now-7d/d"
+              },
+              "max": {
+                "value": "now/d"
+              }
+            }
+          }
+        },
+        {
+          "displayName": "source_table",
+          "keyword": "source_table",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "main.default.mlflow_experiment_trace_otel_spans"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2c79f6d8",
+      "displayName": "tokens_per_trace",
+      "queryLines": [
+        "SELECT \n",
+        "    trace_id,\n",
+        "    \n",
+        "    -- 1. INPUT TOKENS\n",
+        "    SUM(COALESCE(\n",
+        "        -- Path A: Newest Standard (seen in your sample data)\n",
+        "        CAST(get_json_object(attributes['mlflow.chat.tokenUsage'], '$.input_tokens') AS LONG),\n",
+        "        -- Path B: ChatDatabricks nested structure\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.llm_output.usage.prompt_tokens') AS LONG),\n",
+        "        -- Path C: Legacy paths\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.llm_output.token_usage.prompt_tokens') AS LONG),\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.messages[0].usage_metadata.input_tokens') AS LONG),\n",
+        "        0\n",
+        "    )) AS input_tokens,\n",
+        "\n",
+        "    -- 2. OUTPUT TOKENS\n",
+        "    SUM(COALESCE(\n",
+        "        CAST(get_json_object(attributes['mlflow.chat.tokenUsage'], '$.output_tokens') AS LONG),\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.llm_output.usage.completion_tokens') AS LONG),\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.llm_output.token_usage.completion_tokens') AS LONG),\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.messages[0].usage_metadata.output_tokens') AS LONG),\n",
+        "        0\n",
+        "    )) AS output_tokens,\n",
+        "\n",
+        "    -- 3. TOTAL TOKENS\n",
+        "    SUM(COALESCE(\n",
+        "        CAST(get_json_object(attributes['mlflow.chat.tokenUsage'], '$.total_tokens') AS LONG),\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.llm_output.usage.total_tokens') AS LONG),\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.llm_output.token_usage.total_tokens') AS LONG),\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.messages[0].usage_metadata.total_tokens') AS LONG),\n",
+        "        0\n",
+        "    )) AS total_tokens,\n",
+        "\n",
+        "    -- 4. Timestamp\n",
+        "    min(to_timestamp(start_time_unix_nano / 1000000000)) as trace_time\n",
+        "\n",
+        "    FROM IDENTIFIER(:source_table)\n",
+        "\n",
+        "WHERE \n",
+        "    -- FIX 1: Added 'ChatDatabricks' to the allowed list\n",
+        "    name IN ('call_model', 'ChatOpenAI', 'ChatDatabricks')\n",
+        "    \n",
+        "    -- FIX 2: Relaxed the output check (since we might find tokens in attributes['mlflow.chat.tokenUsage'] instead)\n",
+        "    AND (\n",
+        "        attributes['mlflow.spanOutputs'] IS NOT NULL \n",
+        "        OR attributes['mlflow.chat.tokenUsage'] IS NOT NULL\n",
+        "    )\n",
+        "    \n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) >= :global_date_range.min\n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) <= :global_date_range.max\n",
+        "\n",
+        "GROUP BY \n",
+        "    trace_id\n",
+        "ORDER BY \n",
+        "    total_tokens DESC;"
+      ],
+      "parameters": [
+        {
+          "displayName": "global_date_range",
+          "keyword": "global_date_range",
+          "dataType": "DATETIME",
+          "complexType": "RANGE",
+          "defaultSelection": {
+            "range": {
+              "dataType": "DATETIME",
+              "min": {
+                "value": "now-7d/d"
+              },
+              "max": {
+                "value": "now/d"
+              }
+            }
+          }
+        },
+        {
+          "displayName": "source_table",
+          "keyword": "source_table",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "main.default.mlflow_experiment_trace_otel_spans"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "f0001753",
+      "displayName": "llm_metrics",
+      "queryLines": [
+        "WITH llm_span_data AS (\n",
+        "  SELECT \n",
+        "    trace_id,\n",
+        "    name as span_name,\n",
+        "    to_timestamp(start_time_unix_nano / 1000000000) as request_time,\n",
+        "    (end_time_unix_nano - start_time_unix_nano) / 1000000000.0 as duration_seconds,\n",
+        "    -- 1 = Error, 0 = Success\n",
+        "    CASE WHEN status.code != 'STATUS_CODE_OK' THEN 1 ELSE 0 END as is_error\n",
+        "    FROM IDENTIFIER(:source_table)\n",
+        "  WHERE \n",
+        "    -- FIX: Added 'ChatDatabricks' and 'ChatGeneration' to capture new traces\n",
+        "    name IN ('ChatOpenAI', 'call_model', 'ChatDatabricks', 'ChatGeneration')\n",
+        "    \n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) >= :global_date_range.min\n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) <= :global_date_range.max\n",
+        ")\n",
+        "\n",
+        "SELECT \n",
+        "  DATE_TRUNC('hour', request_time) as time_bucket,\n",
+        "  \n",
+        "  -- 1. Success Count\n",
+        "  SUM(CASE WHEN is_error = 0 THEN 1 ELSE 0 END) as success_count,\n",
+        "  \n",
+        "  -- 2. Error Count\n",
+        "  SUM(is_error) as error_count,\n",
+        "  \n",
+        "  -- Latency Metrics\n",
+        "  ROUND(PERCENTILE(duration_seconds, 0.5), 2) as median_llm_latency_sec,\n",
+        "  ROUND(PERCENTILE(duration_seconds, 0.99), 2) as p99_llm_latency_sec\n",
+        "\n",
+        "FROM llm_span_data\n",
+        "GROUP BY 1\n",
+        "ORDER BY 1 DESC;"
+      ],
+      "parameters": [
+        {
+          "displayName": "global_date_range",
+          "keyword": "global_date_range",
+          "dataType": "DATETIME",
+          "complexType": "RANGE",
+          "defaultSelection": {
+            "range": {
+              "dataType": "DATETIME",
+              "min": {
+                "value": "now-7d/d"
+              },
+              "max": {
+                "value": "now/d"
+              }
+            }
+          }
+        },
+        {
+          "displayName": "source_table",
+          "keyword": "source_table",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "main.default.mlflow_experiment_trace_otel_spans"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "e585f5b0",
+      "displayName": "cost_metrics",
+      "queryLines": [
+        "WITH model_span_data AS (\n",
+        "  SELECT \n",
+        "    trace_id,\n",
+        "    to_timestamp(start_time_unix_nano / 1000000000) as request_time,\n",
+        "    \n",
+        "    -- 1. Extract the Model Name\n",
+        "    COALESCE(\n",
+        "      -- Priority 1: Check standard output\n",
+        "      get_json_object(attributes['mlflow.spanOutputs'], '$.llm_output.model_name'),\n",
+        "      get_json_object(attributes['mlflow.spanOutputs'], '$.model_name'),\n",
+        "      -- Priority 2: Check invocation params (common in ChatDatabricks)\n",
+        "      get_json_object(attributes['invocation_params'], '$.model'),\n",
+        "      'unknown-model'\n",
+        "    ) as model_name,\n",
+        "    \n",
+        "    -- 2. Extract Token Counts (Updated Paths)\n",
+        "    COALESCE(\n",
+        "        -- Path A: Newest Standard (ChatDatabricks / GenAI)\n",
+        "        CAST(get_json_object(attributes['mlflow.chat.tokenUsage'], '$.input_tokens') AS LONG),\n",
+        "        -- Path B: Nested ChatDatabricks structure\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.llm_output.usage.prompt_tokens') AS LONG),\n",
+        "        -- Path C: Legacy paths\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.llm_output.token_usage.prompt_tokens') AS LONG),\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.messages[0].usage_metadata.input_tokens') AS LONG),\n",
+        "        0\n",
+        "    ) AS input_tokens,\n",
+        "    \n",
+        "    COALESCE(\n",
+        "        -- Path A: Newest Standard\n",
+        "        CAST(get_json_object(attributes['mlflow.chat.tokenUsage'], '$.output_tokens') AS LONG),\n",
+        "        -- Path B: Nested ChatDatabricks structure\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.llm_output.usage.completion_tokens') AS LONG),\n",
+        "        -- Path C: Legacy paths\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.llm_output.token_usage.completion_tokens') AS LONG),\n",
+        "        CAST(get_json_object(attributes['mlflow.spanOutputs'], '$.messages[0].usage_metadata.output_tokens') AS LONG),\n",
+        "        0\n",
+        "    ) AS output_tokens\n",
+        "\n",
+        "     FROM IDENTIFIER(:source_table)\n",
+        "  WHERE \n",
+        "    -- FIX 1: Added 'ChatDatabricks' to the allowed list\n",
+        "    name IN ('ChatOpenAI', 'call_model', 'ChatGeneration', 'ChatDatabricks') \n",
+        "    \n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) >= :global_date_range.min\n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) <= :global_date_range.max\n",
+        "),\n",
+        "\n",
+        "calculated_costs AS (\n",
+        "  SELECT\n",
+        "    trace_id,\n",
+        "    request_time,\n",
+        "    model_name,\n",
+        "    input_tokens,\n",
+        "    output_tokens,\n",
+        "    \n",
+        "    CASE \n",
+        "      -- =========================================================\n",
+        "      -- 1. OPENAI MODELS\n",
+        "      -- =========================================================\n",
+        "      WHEN model_name LIKE '%gpt-4o%' THEN \n",
+        "           ((input_tokens / 1e6) * 2.50) + ((output_tokens / 1e6) * 10.00)\n",
+        "      WHEN model_name LIKE '%gpt-4-turbo%' OR model_name LIKE '%gpt-4.1%' THEN \n",
+        "           ((input_tokens / 1e6) * 10.00) + ((output_tokens / 1e6) * 30.00)\n",
+        "      WHEN model_name LIKE '%gpt-3.5%' THEN \n",
+        "           ((input_tokens / 1e6) * 0.50) + ((output_tokens / 1e6) * 1.50)\n",
+        "\n",
+        "      -- =========================================================\n",
+        "      -- 2. ANTHROPIC MODELS (Updated for Sonnet 4)\n",
+        "      -- =========================================================\n",
+        "      WHEN model_name LIKE '%claude-sonnet-4%' OR model_name LIKE '%claude-3-7-sonnet%' OR model_name LIKE '%claude-3-5-sonnet%' THEN \n",
+        "           ((input_tokens / 1e6) * 3.00) + ((output_tokens / 1e6) * 15.00)\n",
+        "\n",
+        "      WHEN model_name LIKE '%claude-3-opus%' THEN \n",
+        "           ((input_tokens / 1e6) * 15.00) + ((output_tokens / 1e6) * 75.00)\n",
+        "      WHEN model_name LIKE '%claude-3-haiku%' THEN \n",
+        "           ((input_tokens / 1e6) * 0.25) + ((output_tokens / 1e6) * 1.25)\n",
+        "\n",
+        "      -- =========================================================\n",
+        "      -- 3. GOOGLE MODELS\n",
+        "      -- =========================================================\n",
+        "      WHEN model_name LIKE '%gemini-1.5-pro%' THEN \n",
+        "           ((input_tokens / 1e6) * 3.50) + ((output_tokens / 1e6) * 10.50)\n",
+        "      WHEN model_name LIKE '%gemini-1.5-flash%' THEN \n",
+        "           ((input_tokens / 1e6) * 0.35) + ((output_tokens / 1e6) * 1.05)\n",
+        "\n",
+        "      -- =========================================================\n",
+        "      -- 4. OPEN SOURCE & FALLBACK\n",
+        "      -- =========================================================\n",
+        "      WHEN model_name LIKE '%llama-3-70b%' OR model_name LIKE '%llama-3.1-70b%' THEN \n",
+        "           ((input_tokens / 1e6) * 0.70) + ((output_tokens / 1e6) * 2.80)\n",
+        "      WHEN model_name LIKE '%llama-3-8b%' OR model_name LIKE '%llama-3.1-8b%' THEN \n",
+        "           ((input_tokens / 1e6) * 0.20) + ((output_tokens / 1e6) * 0.20)\n",
+        "      WHEN model_name LIKE '%dbrx%' THEN \n",
+        "           ((input_tokens / 1e6) * 0.75) + ((output_tokens / 1e6) * 2.25)\n",
+        "      \n",
+        "      ELSE \n",
+        "           -- Default Fallback\n",
+        "           ((input_tokens / 1e6) * 2.50) + ((output_tokens / 1e6) * 10.00)\n",
+        "    END as trace_cost_usd\n",
+        "\n",
+        "  FROM model_span_data\n",
+        ")\n",
+        "\n",
+        "SELECT \n",
+        "  DATE_TRUNC('hour', request_time) as time_bucket,\n",
+        "  ROUND(SUM(trace_cost_usd), 4) as total_cost_usd,\n",
+        "  ROUND(PERCENTILE(trace_cost_usd, 0.5), 6) as p50_cost_per_trace,\n",
+        "  ROUND(PERCENTILE(trace_cost_usd, 0.99), 6) as p99_cost_per_trace\n",
+        "\n",
+        "FROM calculated_costs\n",
+        "GROUP BY 1\n",
+        "ORDER BY 1 DESC;"
+      ],
+      "parameters": [
+        {
+          "displayName": "global_date_range",
+          "keyword": "global_date_range",
+          "dataType": "DATETIME",
+          "complexType": "RANGE",
+          "defaultSelection": {
+            "range": {
+              "dataType": "DATETIME",
+              "min": {
+                "value": "now-7d/d"
+              },
+              "max": {
+                "value": "now/d"
+              }
+            }
+          }
+        },
+        {
+          "displayName": "source_table",
+          "keyword": "source_table",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "main.default.mlflow_experiment_trace_otel_spans"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "490916e6",
+      "displayName": "run_types_metrics",
+      "queryLines": [
+        "WITH root_spans AS (\n",
+        "  SELECT \n",
+        "    name as run_type_name,\n",
+        "    to_timestamp(start_time_unix_nano / 1000000000) as request_time,\n",
+        "    \n",
+        "    -- Calculate Duration (converted to Seconds to match screenshot)\n",
+        "    (end_time_unix_nano - start_time_unix_nano) / 1000000000.0 as duration_seconds,\n",
+        "    \n",
+        "    -- Error Status\n",
+        "    CASE WHEN status.code != 'STATUS_CODE_OK' THEN 1 ELSE 0 END as is_error\n",
+        "    FROM IDENTIFIER(:source_table)\n",
+        "  WHERE \n",
+        "    -- FILTER: \"depth=1\" equivalent (Top-level spans only)\n",
+        "    parent_span_id IS NULL\n",
+        "    AND name != 'submit-prompt'\n",
+        "    -- Global Time Filter\n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) >= :global_date_range.min\n",
+        "    AND to_timestamp(start_time_unix_nano / 1000000000) <= :global_date_range.max\n",
+        ")\n",
+        "\n",
+        "SELECT \n",
+        "  DATE_TRUNC('hour', request_time) as time_bucket,\n",
+        "  run_type_name,\n",
+        "  \n",
+        "  -- Metric 1: Run Count\n",
+        "  COUNT(*) as run_count,\n",
+        "  \n",
+        "  -- Metric 2: Median Latency (P50)\n",
+        "  ROUND(PERCENTILE(duration_seconds, 0.5), 2) as median_latency_seconds,\n",
+        "  \n",
+        "  -- Metric 3: Error Rate\n",
+        "  SUM(is_error) / NULLIF(COUNT(*), 0) as error_rate_pct\n",
+        "\n",
+        "FROM root_spans\n",
+        "GROUP BY 1, 2\n",
+        "ORDER BY 1 DESC;"
+      ],
+      "parameters": [
+        {
+          "displayName": "global_date_range",
+          "keyword": "global_date_range",
+          "dataType": "DATETIME",
+          "complexType": "RANGE",
+          "defaultSelection": {
+            "range": {
+              "dataType": "DATETIME",
+              "min": {
+                "value": "now-7d/d"
+              },
+              "max": {
+                "value": "now/d"
+              }
+            }
+          }
+        },
+        {
+          "displayName": "source_table",
+          "keyword": "source_table",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "main.default.mlflow_experiment_trace_otel_spans"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "54d5193a",
+      "displayName": "traces_dashboard",
+      "layout": [
+        {
+          "widget": {
+            "name": "tool-performance-overview-1",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "463734c0",
+                  "fields": [
+                    {
+                      "name": "tool_name",
+                      "expression": "`tool_name`"
+                    },
+                    {
+                      "name": "run_count",
+                      "expression": "`run_count`"
+                    },
+                    {
+                      "name": "trace_count",
+                      "expression": "`trace_count`"
+                    },
+                    {
+                      "name": "avg_latency_ms",
+                      "expression": "`avg_latency_ms`"
+                    },
+                    {
+                      "name": "median_latency_ms",
+                      "expression": "`median_latency_ms`"
+                    },
+                    {
+                      "name": "p95_latency_ms",
+                      "expression": "`p95_latency_ms`"
+                    },
+                    {
+                      "name": "p99_latency_ms",
+                      "expression": "`p99_latency_ms`"
+                    },
+                    {
+                      "name": "error_count",
+                      "expression": "`error_count`"
+                    },
+                    {
+                      "name": "error_rate_pct",
+                      "expression": "`error_rate_pct`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "tool_name",
+                    "title": "tool_name",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "type": "string",
+                    "displayAs": "string"
+                  },
+                  {
+                    "fieldName": "run_count",
+                    "title": "run_count",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "type": "integer",
+                    "displayAs": "number"
+                  },
+                  {
+                    "fieldName": "trace_count",
+                    "title": "trace_count",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "type": "integer",
+                    "displayAs": "number"
+                  },
+                  {
+                    "fieldName": "avg_latency_ms",
+                    "title": "avg_latency_ms",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "type": "decimal",
+                    "displayAs": "number"
+                  },
+                  {
+                    "fieldName": "median_latency_ms",
+                    "title": "median_latency_ms",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "type": "float",
+                    "displayAs": "number"
+                  },
+                  {
+                    "fieldName": "p95_latency_ms",
+                    "title": "p95_latency_ms",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "type": "float",
+                    "displayAs": "number"
+                  },
+                  {
+                    "fieldName": "p99_latency_ms",
+                    "title": "p99_latency_ms",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "type": "float",
+                    "displayAs": "number"
+                  },
+                  {
+                    "fieldName": "error_count",
+                    "title": "error_count",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "type": "integer",
+                    "displayAs": "number"
+                  },
+                  {
+                    "fieldName": "error_rate_pct",
+                    "title": "error_rate_pct",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "type": "decimal",
+                    "displayAs": "number"
+                  }
+                ]
+              },
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "frame": {
+                "title": "Tool Performance Overview",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 30,
+            "width": 12,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "overall-trace-metrics",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "fd5aeaab",
+                  "fields": [
+                    {
+                      "name": "total_traces",
+                      "expression": "`total_traces`"
+                    },
+                    {
+                      "name": "error_traces",
+                      "expression": "`error_traces`"
+                    },
+                    {
+                      "name": "error_rate_pct",
+                      "expression": "`error_rate_pct`"
+                    },
+                    {
+                      "name": "avg_latency_ms",
+                      "expression": "`avg_latency_ms`"
+                    },
+                    {
+                      "name": "median_latency_ms",
+                      "expression": "`median_latency_ms`"
+                    },
+                    {
+                      "name": "p95_latency_ms",
+                      "expression": "`p95_latency_ms`"
+                    },
+                    {
+                      "name": "p99_latency_ms",
+                      "expression": "`p99_latency_ms`"
+                    },
+                    {
+                      "name": "min_latency_ms",
+                      "expression": "`min_latency_ms`"
+                    },
+                    {
+                      "name": "max_latency_ms",
+                      "expression": "`max_latency_ms`"
+                    },
+                    {
+                      "name": "earliest_trace",
+                      "expression": "`earliest_trace`"
+                    },
+                    {
+                      "name": "latest_trace",
+                      "expression": "`latest_trace`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "total_traces",
+                    "numberFormat": "0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "integer",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100000,
+                    "title": "total_traces",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "error_traces",
+                    "numberFormat": "0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "integer",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100001,
+                    "title": "error_traces",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "error_rate_pct",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "decimal",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100002,
+                    "title": "error_rate_pct",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "avg_latency_ms",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "decimal",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100003,
+                    "title": "avg_latency_ms",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "median_latency_ms",
+                    "numberFormat": "0.00",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "float",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100004,
+                    "title": "median_latency_ms",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "p95_latency_ms",
+                    "numberFormat": "0.00",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "float",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100005,
+                    "title": "p95_latency_ms",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "p99_latency_ms",
+                    "numberFormat": "0.00",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "float",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100006,
+                    "title": "p99_latency_ms",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "min_latency_ms",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "decimal",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100007,
+                    "title": "min_latency_ms",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "max_latency_ms",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "decimal",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100008,
+                    "title": "max_latency_ms",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "earliest_trace",
+                    "dateTimeFormat": "dddd, MMMM Do YYYY, h:mm:ss a",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "datetime",
+                    "displayAs": "datetime",
+                    "visible": true,
+                    "order": 100009,
+                    "title": "earliest_trace",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "latest_trace",
+                    "dateTimeFormat": "DD/MM/YYYY HH:mm:ss.SSS",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "datetime",
+                    "displayAs": "datetime",
+                    "visible": true,
+                    "order": 100010,
+                    "title": "latest_trace",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  }
+                ]
+              },
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "frame": {
+                "title": "Overall Trace Metrics",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "trace-count-over-time",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "42e8ce04",
+                  "fields": [
+                    {
+                      "name": "hourly(time_bucket)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `time_bucket`)"
+                    },
+                    {
+                      "name": "sum(success_count)",
+                      "expression": "SUM(`success_count`)"
+                    },
+                    {
+                      "name": "sum(error_count)",
+                      "expression": "SUM(`error_count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(time_bucket)",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "sum(success_count)",
+                      "displayName": "Success count"
+                    },
+                    {
+                      "fieldName": "sum(error_count)",
+                      "displayName": "Error count"
+                    }
+                  ],
+                  "axis": {
+                    "title": "Trace count"
+                  }
+                },
+                "color": {
+                  "legend": {
+                    "position": "bottom"
+                  }
+                }
+              },
+              "frame": {
+                "title": "Trace Count (Success vs Error)",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "trace-error-rate-percentage",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "42e8ce04",
+                  "fields": [
+                    {
+                      "name": "hourly(time_bucket)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `time_bucket`)"
+                    },
+                    {
+                      "name": "avg(error_rate_pct)",
+                      "expression": "AVG(`error_rate_pct`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(time_bucket)",
+                  "axis": {
+                    "hideTitle": true,
+                    "hideLabels": false
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(error_rate_pct)",
+                  "axis": {
+                    "title": "Rate %"
+                  },
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 2
+                    },
+                    "significantFigures": {
+                      "type": "exact",
+                      "figures": 1
+                    }
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "title": "Trace Error Rate",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 10,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "average-latency-p99-latency-over-time",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "42e8ce04",
+                  "fields": [
+                    {
+                      "name": "hourly(time_bucket)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `time_bucket`)"
+                    },
+                    {
+                      "name": "avg_latency_seconds",
+                      "expression": "`avg_latency_seconds`"
+                    },
+                    {
+                      "name": "p99_latency_seconds",
+                      "expression": "`p99_latency_seconds`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(time_bucket)",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "avg_latency_seconds",
+                      "displayName": "P50"
+                    },
+                    {
+                      "fieldName": "p99_latency_seconds",
+                      "displayName": "P99"
+                    }
+                  ],
+                  "axis": {
+                    "title": "Seconds"
+                  }
+                },
+                "color": {
+                  "legend": {
+                    "position": "bottom"
+                  }
+                }
+              },
+              "frame": {
+                "title": "Trace Average Latency and P99 Latency",
+                "showTitle": true,
+                "showDescription": true,
+                "description": "Tracey latency percentiles over time"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "tool-run-count-over-time",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "49d990d2",
+                  "fields": [
+                    {
+                      "name": "tool_name",
+                      "expression": "`tool_name`"
+                    },
+                    {
+                      "name": "time_bucket",
+                      "expression": "`time_bucket`"
+                    },
+                    {
+                      "name": "run_count",
+                      "expression": "`run_count`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "time_bucket",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "run_count",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "tool_name",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "title": "Tool Run Count by Tool Over Time",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 33,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "error-rate-by-tool-over-time",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "49d990d2",
+                  "fields": [
+                    {
+                      "name": "tool_name",
+                      "expression": "`tool_name`"
+                    },
+                    {
+                      "name": "time_bucket",
+                      "expression": "`time_bucket`"
+                    },
+                    {
+                      "name": "error_count",
+                      "expression": "`error_count`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "time_bucket",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "error_count",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "tool_name",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "title": "Error rate by tool over time",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 39,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "median-latency-by-tool-over-time-1",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "49d990d2",
+                  "fields": [
+                    {
+                      "name": "tool_name",
+                      "expression": "`tool_name`"
+                    },
+                    {
+                      "name": "time_bucket",
+                      "expression": "`time_bucket`"
+                    },
+                    {
+                      "name": "median_latency_ms",
+                      "expression": "`median_latency_ms`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "time_bucket",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "median_latency_ms",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "tool_name",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "title": "Median Latency by Tool Over Time",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 39,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "total-output-tokens-over-time-1",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "2c79f6d8",
+                  "fields": [
+                    {
+                      "name": "hourly(trace_time)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `trace_time`)"
+                    },
+                    {
+                      "name": "sum(output_tokens)",
+                      "expression": "SUM(`output_tokens`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(trace_time)",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(output_tokens)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "title": "Total output tokens over time",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "total-input-tokens-by-hour-of-trace-time",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "2c79f6d8",
+                  "fields": [
+                    {
+                      "name": "hourly(trace_time)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `trace_time`)"
+                    },
+                    {
+                      "name": "sum(input_tokens)",
+                      "expression": "SUM(`input_tokens`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(trace_time)",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(input_tokens)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "title": "Total input tokens over time",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 17,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "1db4de87",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Traces"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "e3d3a0c1",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Tokens and Cost"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 16,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "a494fba5",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Tools"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 29,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "select-time-range",
+            "queries": [
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1ad39495c672c757462e_global_date_range",
+                "query": {
+                  "datasetName": "fd5aeaab",
+                  "parameters": [
+                    {
+                      "name": "global_date_range",
+                      "keyword": "global_date_range"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b4a98d14e415940d824_global_date_range",
+                "query": {
+                  "datasetName": "42e8ce04",
+                  "parameters": [
+                    {
+                      "name": "global_date_range",
+                      "keyword": "global_date_range"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b3883e00fbc85bc823c_global_date_range",
+                "query": {
+                  "datasetName": "463734c0",
+                  "parameters": [
+                    {
+                      "name": "global_date_range",
+                      "keyword": "global_date_range"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b5dad5e9bdaa695921d_global_date_range",
+                "query": {
+                  "datasetName": "2c79f6d8",
+                  "parameters": [
+                    {
+                      "name": "global_date_range",
+                      "keyword": "global_date_range"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b5586723a27913012c3_global_date_range",
+                "query": {
+                  "datasetName": "49d990d2",
+                  "parameters": [
+                    {
+                      "name": "global_date_range",
+                      "keyword": "global_date_range"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b66a7f03de75dd6fae8_global_date_range",
+                "query": {
+                  "datasetName": "f0001753",
+                  "parameters": [
+                    {
+                      "name": "global_date_range",
+                      "keyword": "global_date_range"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b71b7ebe756be118551_global_date_range",
+                "query": {
+                  "datasetName": "e585f5b0",
+                  "parameters": [
+                    {
+                      "name": "global_date_range",
+                      "keyword": "global_date_range"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b7db4c9b0bb2a72fffa_global_date_range",
+                "query": {
+                  "datasetName": "490916e6",
+                  "parameters": [
+                    {
+                      "name": "global_date_range",
+                      "keyword": "global_date_range"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "title": "Select Time Range",
+                "showTitle": true
+              },
+              "widgetType": "filter-date-range-picker",
+              "encodings": {
+                "fields": [
+                  {
+                    "parameterName": "global_date_range",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1ad39495c672c757462e_global_date_range"
+                  },
+                  {
+                    "parameterName": "global_date_range",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b4a98d14e415940d824_global_date_range"
+                  },
+                  {
+                    "parameterName": "global_date_range",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b3883e00fbc85bc823c_global_date_range"
+                  },
+                  {
+                    "parameterName": "global_date_range",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b5dad5e9bdaa695921d_global_date_range"
+                  },
+                  {
+                    "parameterName": "global_date_range",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b5586723a27913012c3_global_date_range"
+                  },
+                  {
+                    "parameterName": "global_date_range",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b66a7f03de75dd6fae8_global_date_range"
+                  },
+                  {
+                    "parameterName": "global_date_range",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b71b7ebe756be118551_global_date_range"
+                  },
+                  {
+                    "parameterName": "global_date_range",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b7db4c9b0bb2a72fffa_global_date_range"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "llm-count",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "f0001753",
+                  "fields": [
+                    {
+                      "name": "hourly(time_bucket)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `time_bucket`)"
+                    },
+                    {
+                      "name": "sum(success_count)",
+                      "expression": "SUM(`success_count`)"
+                    },
+                    {
+                      "name": "sum(error_count)",
+                      "expression": "SUM(`error_count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(time_bucket)",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "sum(success_count)"
+                    },
+                    {
+                      "fieldName": "sum(error_count)"
+                    }
+                  ]
+                },
+                "color": {
+                  "legend": {
+                    "position": "bottom"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "LLM Count",
+                "showDescription": true,
+                "description": "LLM Calls per Hour"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 46,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "llm-latency",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "f0001753",
+                  "fields": [
+                    {
+                      "name": "hourly(time_bucket)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `time_bucket`)"
+                    },
+                    {
+                      "name": "avg(median_llm_latency_sec)",
+                      "expression": "AVG(`median_llm_latency_sec`)"
+                    },
+                    {
+                      "name": "avg(p99_llm_latency_sec)",
+                      "expression": "AVG(`p99_llm_latency_sec`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(time_bucket)",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "avg(median_llm_latency_sec)",
+                      "displayName": "P50"
+                    },
+                    {
+                      "fieldName": "avg(p99_llm_latency_sec)",
+                      "displayName": "P99"
+                    }
+                  ],
+                  "axis": {
+                    "title": "Seconds"
+                  }
+                },
+                "color": {
+                  "legend": {
+                    "position": "bottom"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "LLM Latency"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 46,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "de214748",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# LLM Calls"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 45,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "total-cost",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "e585f5b0",
+                  "fields": [
+                    {
+                      "name": "hourly(time_bucket)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `time_bucket`)"
+                    },
+                    {
+                      "name": "sum(total_cost_usd)",
+                      "expression": "SUM(`total_cost_usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(time_bucket)",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(total_cost_usd)",
+                  "axis": {
+                    "title": "Cost ($)"
+                  },
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "showDescription": true,
+                "title": "Total Cost",
+                "description": "Total cost over time"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 23,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "cost-per-trace",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "e585f5b0",
+                  "fields": [
+                    {
+                      "name": "hourly(time_bucket)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `time_bucket`)"
+                    },
+                    {
+                      "name": "p50_cost_per_trace",
+                      "expression": "`p50_cost_per_trace`"
+                    },
+                    {
+                      "name": "p99_cost_per_trace",
+                      "expression": "`p99_cost_per_trace`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(time_bucket)",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "p50_cost_per_trace",
+                      "displayName": "P50"
+                    },
+                    {
+                      "fieldName": "p99_cost_per_trace",
+                      "displayName": "P99"
+                    }
+                  ],
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 6
+                    }
+                  },
+                  "axis": {
+                    "title": "Cost ($)"
+                  }
+                },
+                "color": {
+                  "legend": {
+                    "position": "bottom"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Cost Per Trace",
+                "showDescription": true,
+                "description": "Median cost per trace"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 23,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "run-count-by-name-depth-1",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "490916e6",
+                  "fields": [
+                    {
+                      "name": "run_type_name",
+                      "expression": "`run_type_name`"
+                    },
+                    {
+                      "name": "hourly(time_bucket)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `time_bucket`)"
+                    },
+                    {
+                      "name": "sum(run_count)",
+                      "expression": "SUM(`run_count`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(time_bucket)",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(run_count)",
+                  "axis": {
+                    "title": "Number of runs"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "run_type_name",
+                  "legend": {
+                    "position": "bottom"
+                  },
+                  "displayName": "Run type name",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "showDescription": true,
+                "title": "Run Count by Name, depth=1",
+                "description": "Run counts by name over time"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 53,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "median-latency-by-name",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "490916e6",
+                  "fields": [
+                    {
+                      "name": "run_type_name",
+                      "expression": "`run_type_name`"
+                    },
+                    {
+                      "name": "hourly(time_bucket)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `time_bucket`)"
+                    },
+                    {
+                      "name": "avg(median_latency_seconds)",
+                      "expression": "AVG(`median_latency_seconds`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(time_bucket)",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(median_latency_seconds)",
+                  "displayName": "Seconds",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "run_type_name",
+                  "legend": {
+                    "position": "bottom",
+                    "title": "Run type name"
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Median Latency by Run Name, depth=1"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 59,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "error-rate-by-name-1",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "490916e6",
+                  "fields": [
+                    {
+                      "name": "run_type_name",
+                      "expression": "`run_type_name`"
+                    },
+                    {
+                      "name": "hourly(time_bucket)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `time_bucket`)"
+                    },
+                    {
+                      "name": "avg(error_rate_pct)",
+                      "expression": "AVG(`error_rate_pct`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(time_bucket)",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(error_rate_pct)",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  },
+                  "axis": {
+                    "title": "Rate %"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "run_type_name",
+                  "legend": {
+                    "position": "bottom"
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Error Rate by Run Name, depth=1"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 59,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "ea910e97",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Run Types"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 52,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "source-table",
+            "queries": [
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1ad39495c672c757462e_source_table",
+                "query": {
+                  "datasetName": "fd5aeaab",
+                  "parameters": [
+                    {
+                      "name": "source_table",
+                      "keyword": "source_table"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b3883e00fbc85bc823c_source_table",
+                "query": {
+                  "datasetName": "463734c0",
+                  "parameters": [
+                    {
+                      "name": "source_table",
+                      "keyword": "source_table"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b4a98d14e415940d824_source_table",
+                "query": {
+                  "datasetName": "42e8ce04",
+                  "parameters": [
+                    {
+                      "name": "source_table",
+                      "keyword": "source_table"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b5586723a27913012c3_source_table",
+                "query": {
+                  "datasetName": "49d990d2",
+                  "parameters": [
+                    {
+                      "name": "source_table",
+                      "keyword": "source_table"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b5dad5e9bdaa695921d_source_table",
+                "query": {
+                  "datasetName": "2c79f6d8",
+                  "parameters": [
+                    {
+                      "name": "source_table",
+                      "keyword": "source_table"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b66a7f03de75dd6fae8_source_table",
+                "query": {
+                  "datasetName": "f0001753",
+                  "parameters": [
+                    {
+                      "name": "source_table",
+                      "keyword": "source_table"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b71b7ebe756be118551_source_table",
+                "query": {
+                  "datasetName": "e585f5b0",
+                  "parameters": [
+                    {
+                      "name": "source_table",
+                      "keyword": "source_table"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b7db4c9b0bb2a72fffa_source_table",
+                "query": {
+                  "datasetName": "490916e6",
+                  "parameters": [
+                    {
+                      "name": "source_table",
+                      "keyword": "source_table"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "selection": {
+                "defaultSelection": {
+                  "values": {
+                    "dataType": "STRING",
+                    "values": [
+                      {
+                        "value": "main.default.mlflow_experiment_trace_otel_spans"
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Source Table",
+                "showDescription": true
+              },
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "parameterName": "source_table",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1ad39495c672c757462e_source_table"
+                  },
+                  {
+                    "parameterName": "source_table",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b3883e00fbc85bc823c_source_table"
+                  },
+                  {
+                    "parameterName": "source_table",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b4a98d14e415940d824_source_table"
+                  },
+                  {
+                    "parameterName": "source_table",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b5586723a27913012c3_source_table"
+                  },
+                  {
+                    "parameterName": "source_table",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b5dad5e9bdaa695921d_source_table"
+                  },
+                  {
+                    "parameterName": "source_table",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b66a7f03de75dd6fae8_source_table"
+                  },
+                  {
+                    "parameterName": "source_table",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b71b7ebe756be118551_source_table"
+                  },
+                  {
+                    "parameterName": "source_table",
+                    "queryName": "parameter_dashboards/01f10d61308f16e68dd109a86370dadb/datasets/01f10d6258eb1b7db4c9b0bb2a72fffa_source_table"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 0,
+            "width": 6,
+            "height": 1
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "79f48bec",
+      "displayName": "Global Filters",
+      "pageType": "PAGE_TYPE_GLOBAL_FILTERS"
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "widgetHeaderAlignment": "ALIGNMENT_UNSPECIFIED"
+    },
+    "applyModeEnabled": false
+  }
+}
